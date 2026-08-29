@@ -9,7 +9,7 @@
 
 ---
 
-## 📌 Executive Summary
+## Summary
 
 **ControlPlane.ai** is a modular, high-throughput Responsible AI middleware pipeline designed to evaluate AI interactions (prompts, generated outputs, and conversational context) in real-time before responses reach the user or trigger downstream actions.
 
@@ -22,7 +22,7 @@ Standard safety checkers evaluate responses in isolated single-turn silos and ma
 
 ---
 
-## 🏗️ Solution Architecture
+## Solution Architecture
 
 ```
                              ENTERPRISE AI APPLICATION
@@ -72,7 +72,7 @@ Standard safety checkers evaluate responses in isolated single-turn silos and ma
 
 ---
 
-## 🚀 Key Differentiators & Mathematical Foundations
+## Key Differentiators & Mathematical Foundations
 
 ### 1. Evidence Verification Subsystem
 Unlike traditional hallucination detectors that assume access to universal ground truth:
@@ -113,7 +113,7 @@ $$\text{Compounding Risk} = \min\left(1.0, \text{Accumulated Uncertainty} \times
 
 ---
 
-## 📂 Project Structure
+## Project Structure
 
 ```
 ControlPlane-ai/
@@ -150,7 +150,7 @@ ControlPlane-ai/
 
 ---
 
-## ⚡ Concurrency & Benchmark Telemetry
+## Concurrency & Benchmark Telemetry
 
 All independent detectors execute concurrently using Python's asynchronous event loop via `asyncio.gather()`:
 
@@ -174,7 +174,7 @@ detector_results: List[DetectorResult] = await asyncio.gather(*tasks)
 
 ---
 
-## 🛠️ Installation & Requirements
+## Installation & Requirements
 
 ### Prerequisites
 - **Python 3.12+**
@@ -194,7 +194,7 @@ pip install -r requirements.txt
 
 ---
 
-## 💻 Execution Instructions
+## Execution Instructions
 
 ### 1. Run the Interactive Demonstration CLI
 Executes all core safety scenarios, evidence checks, PII redactions, and the full 3-Turn Compounding Risk journey:
@@ -268,10 +268,10 @@ if __name__ == "__main__":
 
 ---
 
-## 🛡️ Easter Egg Isolation
+## Easter Egg Isolation
 In accordance with system specifications, `import antigravity` is safely integrated with browser-launch isolation, preserving application determinism without external side effects.
 
 ---
 
-## 📄 License
+## License
 This project is licensed under the MIT License.
