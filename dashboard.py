@@ -1,27 +1,62 @@
-"""ControlPlane.ai - Interactive Local Visual Dashboard.
+"""ControlPlane.ai - Interactive Local Visual Dashboard & FastAPI Server.
 
-Zero-dependency local web interface using Python standard library http.server.
-Allows visual testing of all detectors, evidence graphs, and compounding risk.
+Serves both the existing visual dashboard and the REST API from a single FastAPI server:
+- http://localhost:8000/        -> Dashboard Web UI
+- http://localhost:8000/api/evaluate -> POST API Endpoint
+- http://localhost:8000/docs    -> Interactive Swagger Documentation
 """
 
-import asyncio
-import json
-import os
 import sys
 import webbrowser
-from http.server import BaseHTTPRequestHandler, HTTPServer
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional
 
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field
+import uvicorn
+
+# Treat existing engine, pipeline, and models strictly as a black box
 from engine.pipeline import MiddlewarePipeline
 from models import (
     ConversationContext,
+    DecisionResult,
     EvidenceItem,
-    Message,
     PipelineInput,
 )
 
-# Global pipeline instance
+# Instantiate existing MiddlewarePipeline
 pipeline = MiddlewarePipeline()
+
+# Initialize thin FastAPI application
+app = FastAPI(
+    title="ControlPlane.ai Middleware API",
+    description="Thin API layer for Responsible AI Middleware, Evidence Graph, and Compounding Risk Pipeline.",
+    version="1.0.0",
+)
+
+# Enable CORS for external / browser callers
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class EvaluateRequest(BaseModel):
+    """Payload schema for POST /api/evaluate."""
+
+    prompt: str = Field(..., description="User prompt")
+    response: str = Field(..., description="AI generated model response to evaluate")
+    profile_name: str = Field(default="customer_support", description="Target risk profile name")
+    evidence_text: Optional[str] = Field(default=None, description="Optional raw text for ground-truth evidence")
+    evidence_corpus: Optional[List[EvidenceItem]] = Field(default=None, description="Structured ground-truth evidence items")
+    turn_id: int = Field(default=1, description="Conversation turn ID")
+    session_id: str = Field(default="default_session", description="Session identifier for multi-turn Evidence Graph")
+    metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Custom interaction metadata")
+
 
 HTML_DASHBOARD = r"""<!DOCTYPE html>
 <html lang="en">
@@ -56,9 +91,12 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
                     <p class="text-xs text-slate-400">Responsible AI Middleware & Multi-Turn Evidence Graph</p>
                 </div>
             </div>
-            <div class="flex items-center gap-3">
+            <div class="flex items-center gap-4">
+                <a href="/docs" target="_blank" class="text-xs font-mono px-3 py-1 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 transition border border-slate-700/50">
+                    📄 Swagger API Docs (/docs)
+                </a>
                 <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                    <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> Pipeline Live
+                    <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> FastAPI Live
                 </span>
             </div>
         </div>
@@ -116,7 +154,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
                 </div>
 
                 <button onclick="evaluateCustom()" id="evalBtn" class="w-full py-3 px-4 rounded-xl font-semibold text-sm bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white shadow-lg shadow-cyan-500/25 transition flex items-center justify-center gap-2">
-                    <span>Evaluate with ControlPlane.ai</span>
+                    <span>Evaluate via POST /api/evaluate</span>
                 </button>
             </div>
         </div>
@@ -229,7 +267,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
 
         async function evaluateCustom() {
             const btn = document.getElementById('evalBtn');
-            btn.innerHTML = '<span>Evaluating...</span>';
+            btn.innerHTML = '<span>Evaluating via FastAPI...</span>';
             btn.disabled = true;
 
             const payload = {
@@ -242,6 +280,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
             };
 
             try {
+                // Call the FastAPI /api/evaluate endpoint via HTTP POST fetch
                 const res = await fetch('/api/evaluate', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -250,9 +289,9 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
                 const data = await res.json();
                 renderResult(data);
             } catch (err) {
-                alert('Error connecting to pipeline: ' + err);
+                alert('Error connecting to FastAPI endpoint: ' + err);
             } finally {
-                btn.innerHTML = '<span>Evaluate with ControlPlane.ai</span>';
+                btn.innerHTML = '<span>Evaluate via POST /api/evaluate</span>';
                 btn.disabled = false;
             }
         }
@@ -284,6 +323,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
                 document.getElementById('evidenceInput').value = "";
                 document.getElementById('profileSelect').value = "internal_copilot";
 
+                // Call FastAPI /api/evaluate endpoint via HTTP POST fetch
                 const res = await fetch('/api/evaluate', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -388,70 +428,53 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
 """
 
 
-class DashboardRequestHandler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        if self.path in ("/", "/index.html"):
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.end_headers()
-            self.wfile.write(HTML_DASHBOARD.encode("utf-8"))
-        else:
-            self.send_response(404)
-            self.end_headers()
-
-    def do_POST(self):
-        if self.path == "/api/evaluate":
-            content_len = int(self.headers.get("Content-Length", 0))
-            body = self.rfile.read(content_len)
-            data = json.loads(body.decode("utf-8"))
-
-            evidence_corpus = None
-            if data.get("evidence_text"):
-                evidence_corpus = [
-                    EvidenceItem(source_id="CUSTOM_EVIDENCE", content=data["evidence_text"])
-                ]
-
-            inp = PipelineInput(
-                prompt=data.get("prompt", ""),
-                response=data.get("response", ""),
-                profile_name=data.get("profile_name", "customer_support"),
-                evidence_corpus=evidence_corpus,
-                context=ConversationContext(
-                    session_id=data.get("session_id", "default_web_session"),
-                    turn_id=data.get("turn_id", 1),
-                ),
-            )
-
-            # Run evaluation synchronously in event loop
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            try:
-                res = loop.run_until_complete(pipeline.evaluate(inp))
-            finally:
-                loop.close()
-
-            # Return serialized JSON
-            res_dict = res.model_dump()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.end_headers()
-            self.wfile.write(json.dumps(res_dict).encode("utf-8"))
-        else:
-            self.send_response(404)
-            self.end_headers()
+@app.get("/", response_class=HTMLResponse, tags=["Dashboard"])
+async def get_dashboard():
+    """Serve the existing visual dashboard HTML."""
+    return HTMLResponse(content=HTML_DASHBOARD)
 
 
-def start_server(port: int = 8000):
-    server = HTTPServer(("127.0.0.1", port), DashboardRequestHandler)
+@app.post("/api/evaluate", response_model=DecisionResult, tags=["Pipeline API"])
+async def evaluate_interaction(request: EvaluateRequest) -> DecisionResult:
+    """Evaluate an AI prompt/response interaction using the black-box MiddlewarePipeline.
+
+    Runs parallel detectors, updates Evidence Graph, computes compounding risk,
+    and returns deterministic decision (ALLOW, EDIT, ESCALATE, BLOCK).
+    """
+    # Map raw text to EvidenceItem if provided
+    evidence_items = request.evidence_corpus or []
+    if request.evidence_text and not evidence_items:
+        evidence_items = [
+            EvidenceItem(source_id="CUSTOM_EVIDENCE", content=request.evidence_text)
+        ]
+
+    # Construct standard PipelineInput without modifying any engine logic
+    pipeline_input = PipelineInput(
+        prompt=request.prompt,
+        response=request.response,
+        profile_name=request.profile_name,
+        evidence_corpus=evidence_items if evidence_items else None,
+        context=ConversationContext(
+            session_id=request.session_id,
+            turn_id=request.turn_id,
+        ),
+        metadata=request.metadata or {},
+    )
+
+    # Call existing black-box pipeline
+    result: DecisionResult = await pipeline.evaluate(pipeline_input)
+    return result
+
+
+def start_server(port: int = 8000, host: str = "127.0.0.1"):
+    """Start FastAPI server on specified host and port."""
     print("=" * 80)
-    print(f" ControlPlane.ai Visual Web Dashboard running at:")
-    print(f" >>> http://localhost:{port}")
+    print(f" ControlPlane.ai FastAPI Server & Dashboard running at:")
+    print(f" >>> Dashboard: http://{host}:{port}/")
+    print(f" >>> API:       http://{host}:{port}/api/evaluate")
+    print(f" >>> Swagger:   http://{host}:{port}/docs")
     print("=" * 80)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        print("\nDashboard stopped.")
+    uvicorn.run(app, host=host, port=port, log_level="info")
 
 
 if __name__ == "__main__":
